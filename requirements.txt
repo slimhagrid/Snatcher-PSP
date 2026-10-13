@@ -1,0 +1,5 @@
+# tested with Python 3.9
+numpy>=1.21
+pillow>=9
+unicorn>=2.0,<3
+capstone>=5.0,<6
