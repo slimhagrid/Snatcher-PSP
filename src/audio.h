@@ -19,7 +19,8 @@ uint32_t audio_cd_time(void);              /* track-relative time as BCD MM SS F
  * `id` is the number the script commands MUSIC / SFX carry: $3F-$7A music (looping), $01-$3E effects; MUSIC $FF stops the music (fade out). */
 void audio_music(int id);                  /* start (or stop, id $FF / 0) the music */
 void audio_sfx(int id);                    /* start a sound effect on the second channel ($3D stops it) */
-void audio_set_mix(int voice_pct, int music_pct);   /* OPTIONS > AUDIO MIX: levels of voices / PCM sounds and of music / effects / CD tracks in percent */
+void audio_set_mix(int voice_pct, int music_pct, int duck_pct);   /* OPTIONS > AUDIO MIX: levels of voices / PCM sounds and of music / effects / CD tracks in percent;
+                                                                      * duck_pct: the level the music / effects / CD fall to while a voice clip plays (100 = no ducking) */
 void audio_set_mono(int mono);             /* options: SOUND MODE MONO */
 int audio_music_playing(void);
 int audio_sfx_playing(void);

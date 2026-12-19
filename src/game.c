@@ -1002,10 +1002,10 @@ static void enter_cine(void) { enter_cine_part(1); }
 /* ---- the options window (native): the original draws it with its event engine; here a window in the same style */
 #define OPT_ROWS 5
 static const char *const OPT_NAMES[OPT_ROWS] = { "DEVICE", "CONTROLS", "SOUND MODE", "AUDIO MIX", "QUIT" };      /* row 3 is "GUN ADJUST" in the original: a light-gun calibration the PSP has no use for */
-static const struct { const char *name; int voice, music; } MIXES[3] = { { "BALANCED", 100, 70 }, { "ORIGINAL", 100, 100 }, { "MUSIC LOW", 150, 20 } };
+static const struct { const char *name; int voice, music, duck; } MIXES[3] = { { "BALANCED", 220, 70, 55 }, { "ORIGINAL", 100, 100, 100 }, { "MUSIC LOW", 150, 20, 100 } };
 #define SETTINGS_FILE "ms0:/PSP/GAME/SnatcherPSP/settings.txt"
 
-static void apply_mix(void) { audio_set_mix(MIXES[G.opt_mix].voice, MIXES[G.opt_mix].music); }
+static void apply_mix(void) { audio_set_mix(MIXES[G.opt_mix].voice, MIXES[G.opt_mix].music, MIXES[G.opt_mix].duck); }
 
 /* CONTROLS, SOUND MODE and AUDIO MIX are kept between sessions: "aim sound mix" */
 static void settings_save(void)

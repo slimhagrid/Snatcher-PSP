@@ -275,6 +275,7 @@ typedef struct {
     int seg_off, n, pos;                       /* current segment: blob offset of its samples, sample count, read position */
     uint32_t phase, step;
     int env, pan;
+    int clip;                                  /* 1: a voice clip (MSG), which ducks the music; 0: a PCM sound */
     int8_t a, b;
 } Voice;
 
@@ -306,6 +307,7 @@ static void voice_open(Voice *v, Pending *p)
     v->len = p->len;
     v->env = p->id & 255;
     v->pan = (p->id >> 8) & 255;
+    v->clip = (p->id >> 16) & 1;
     v->active = voice_seg(v, 0);
 }
 
@@ -319,12 +321,28 @@ static int voice_sample(Voice *v, int8_t *s)
 }
 
 /* the mix levels (OPTIONS > AUDIO MIX): voice clips / PCM sounds and music / effects / CD tracks, 256 = as recorded */
-static volatile int g_vol_voice = 256, g_vol_music = 179;       /* BALANCED: voices as recorded, music / effects / CD at 70 % */
+/* The voice clips are 8 bit and recorded quietly (median level about -29 dBFS RMS, the music tracks about -17 dBFS), so "as recorded" left the voices 9 dB or more
+ * below the music. BALANCED therefore raises the voices to 220 %, keeps music / effects / CD at 70 % and ducks them to 55 % while a voice clip plays
+ * (voices end up about 3 dB above the music instead of 9 dB below it). */
+static volatile int g_vol_voice = 563, g_vol_music = 179, g_duck = 140;
 
-void audio_set_mix(int voice_pct, int music_pct)
+void audio_set_mix(int voice_pct, int music_pct, int duck_pct)
 {
     g_vol_voice = voice_pct * 256 / 100;
     g_vol_music = music_pct * 256 / 100;
+    g_duck = duck_pct * 256 / 100;
+}
+
+/* the sum of the sources can pass full scale once the voices are raised: above 3/4 of it the level bends smoothly towards 32767 instead of clipping hard */
+static inline int16_t soft_limit(int v)
+{
+    const int T = 24576, K = 32767 - T;
+    int a = v < 0 ? -v : v;
+    if (a > T) {
+        int over = a - T;
+        a = T + (int)((int64_t)K * over / (over + K));
+    }
+    return (int16_t)(v < 0 ? -a : a);
 }
 
 static void voice_mix(Voice *v, int32_t *mix, int frames)
@@ -344,7 +362,7 @@ static void voice_mix(Voice *v, int32_t *mix, int frames)
     }
 }
 
-static void voice_request(const uint8_t *idx, unsigned count, int id)
+static void voice_request(const uint8_t *idx, unsigned count, int id, int clip)
 {
     if (!idx || (unsigned)id >= count) return;
     const uint8_t *e = idx + 8 + 16 * (unsigned)id;
@@ -363,7 +381,7 @@ static void voice_request(const uint8_t *idx, unsigned count, int id)
     }
     sceIoClose(fd);
     if (got != size) { free(b); return; }
-    publish(&g_pend_voice, b, size, e[8] | (e[9] << 8));         /* env, pan packed into the id field */
+    publish(&g_pend_voice, b, size, e[8] | (e[9] << 8) | (clip << 16));         /* env, pan and the clip flag packed into the id field */
 }
 
 /* ---------------------------------------------------------------- mixer thread */
@@ -404,7 +422,7 @@ static int audio_thread(SceSize args, void *argp)
     if (ch < 0) { g_ready = -1; return 0; }
     g_ready = 1;
     static int32_t mix[MIX_FRAMES * 2];
-    int buf = 0, dump_blocks = 0;
+    int buf = 0, dump_blocks = 0, duck_cur = 256;
     SceUID dump = -1;
     {
         SceUID t = sceIoOpen(DATA_ROOT "/audio_dump", PSP_O_RDONLY, 0);
@@ -419,18 +437,30 @@ static int audio_thread(SceSize args, void *argp)
         if (g_sfx_stop) { g_sfx_stop = 0; if (g_sfx.active) src_close(&g_sfx); }
         if (g_voice_stop) { g_voice_stop = 0; g_voice.active = 0; }
         { Pending p; if (take(&g_pend_voice, &p)) voice_open(&g_voice, &p); }
-        if (g_voice.active) voice_mix(&g_voice, mix, MIX_FRAMES);
         if (g_mus.active) src_mix(&g_mus, mix, MIX_FRAMES, g_vol_music);
         if (g_sfx.active) src_mix(&g_sfx, mix, MIX_FRAMES, g_vol_music);
         if (g_cd_state && g_cd.fd >= 0) {
             if (!stream_mix(&g_cd, mix, MIX_FRAMES, g_vol_music)) { stream_close(&g_cd); g_cd.fd = -1; g_cd_state = 0; }
             else g_cd_pos = g_cd.consumed;
         }
+        {   /* duck: while a voice clip plays the music / effects / CD (mixed so far) go down quickly (ramped over this block, no click) and come back slowly */
+            int target = (g_voice.active && g_voice.clip) ? g_duck : 256, next = duck_cur;
+            if (target < duck_cur) next = target;
+            else if (target > duck_cur) next = duck_cur + 5 > target ? target : duck_cur + 5;
+            if (duck_cur != 256 || next != 256)
+                for (int i = 0; i < MIX_FRAMES; i++) {
+                    int g = duck_cur + (next - duck_cur) * i / MIX_FRAMES;
+                    mix[2 * i] = mix[2 * i] * g >> 8;
+                    mix[2 * i + 1] = mix[2 * i + 1] * g >> 8;
+                }
+            duck_cur = next;
+        }
+        if (g_voice.active) voice_mix(&g_voice, mix, MIX_FRAMES);           /* the voice goes in after the duck */
         int16_t *o = g_out[buf];
         if (g_mono) for (int i = 0; i < MIX_FRAMES; i++) mix[2 * i] = mix[2 * i + 1] = (mix[2 * i] + mix[2 * i + 1]) / 2;
         for (int i = 0; i < MIX_FRAMES * 2; i++) {
             int v = mix[i];
-            o[i] = (int16_t)(v > 32767 ? 32767 : v < -32768 ? -32768 : v);
+            o[i] = g_vol_voice > 256 ? soft_limit(v) : (int16_t)(v > 32767 ? 32767 : v < -32768 ? -32768 : v);      /* ORIGINAL stays bit for bit as recorded */
         }
         if (dump >= 0) {                                   /* data/audio_dump: the first 40 s of the mix as raw stereo s16 (test) */
             sceIoWrite(dump, o, sizeof(int16_t) * 2 * MIX_FRAMES);
@@ -536,13 +566,13 @@ int audio_sfx_playing(void) { return g_ready == 1 && (g_sfx.active || g_pend_sfx
 void audio_voice(int msg_id)
 {
     if (g_ready != 1) return;
-    voice_request(g_vidx, g_vcount, msg_id);
+    voice_request(g_vidx, g_vcount, msg_id, 1);
 }
 
 void audio_pcm(int pcm_id)
 {
     if (g_ready != 1 || audio_voice_playing()) return;
-    voice_request(g_pidx, g_pcount, pcm_id);
+    voice_request(g_pidx, g_pcount, pcm_id, 0);
 }
 
 int audio_voice_playing(void) { return g_ready == 1 && (g_voice.active || g_pend_voice.log); }
