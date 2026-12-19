@@ -24,7 +24,7 @@ CONTROLS
 OPTIONS (title screen > NEW GAME, before the opening)
   CONTROLS   aim with the nub or the D-pad
   SOUND MODE stereo / mono
-  AUDIO MIX  BALANCED (voices as recorded, music / effects / CD 70 %), ORIGINAL (all as recorded), MUSIC LOW (voices 150 %, music 20 %)
+  AUDIO MIX  BALANCED (voices 220 %, music / effects / CD 70 % and lowered further while a voice speaks), ORIGINAL (all as recorded), MUSIC LOW (voices 150 %, music 20 %)
   Your choices are remembered.
 
 SAVING
